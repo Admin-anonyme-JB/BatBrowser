@@ -620,7 +620,7 @@ public class MainActivity extends Activity {
         }
     }
 
-    private void createTab(String initialUri, boolean activate) {
+    private BrowserTab createTab(String initialUri, boolean activate) {
         GeckoSession newSession = new GeckoSession();
         newSession.getSettings().setUseTrackingProtection(true);
         newSession.open(runtime);
@@ -670,6 +670,7 @@ public class MainActivity extends Activity {
         tabs.add(tab);
         updateTabsButton();
         if (activate) activateTab(tab);
+        return tab;
     }
 
     private void activateTab(BrowserTab tab) {
