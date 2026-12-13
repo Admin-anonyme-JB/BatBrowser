@@ -205,7 +205,7 @@ public class MainActivity extends Activity {
     private Button button(String text) {
         Button b=new Button(this);
         b.setText(text);
-        b.setTextAllCaps(false);
+        b.setAllCaps(false);
         b.setTextSize(13);
         b.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
         b.setTextColor(FG);
@@ -228,8 +228,7 @@ public class MainActivity extends Activity {
     private int dp(int n) {return (int)(n*getResources().getDisplayMetrics().density+0.5f);}
 
     @Override public void onBackPressed() {
-        if(browser.getVisibility()==View.VISIBLE && session.canGoBack()) session.goBack();
-        else if(browser.getVisibility()==View.VISIBLE) showHome();
+        if(browser.getVisibility()==View.VISIBLE) showHome();
         else super.onBackPressed();
     }
     @Override protected void onDestroy() {
