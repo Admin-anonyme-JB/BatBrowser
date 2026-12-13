@@ -19,6 +19,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import org.mozilla.geckoview.GeckoRuntime;
+import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoView;
 
@@ -45,6 +46,19 @@ public class MainActivity extends Activity {
         GeckoRuntime runtime = GeckoRuntime.create(this);
         session = new GeckoSession();
         session.open(runtime);
+        session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
+            @Override
+            public GeckoResult<org.mozilla.geckoview.AllowOrDeny> onLoadRequest(
+                    GeckoSession currentSession,
+                    GeckoSession.NavigationDelegate.LoadRequest request) {
+                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
+                    // Open links that request a new tab in the current browser view.
+                    currentSession.loadUri(request.uri);
+                    return GeckoResult.deny();
+                }
+                return GeckoResult.allow();
+            }
+        });
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
