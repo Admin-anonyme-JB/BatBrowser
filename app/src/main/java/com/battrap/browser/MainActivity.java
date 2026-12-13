@@ -1,6 +1,7 @@
 package com.battrap.browser;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.os.Bundle;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -23,6 +24,14 @@ import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoView;
 
+import com.wireguard.android.backend.GoBackend;
+import com.wireguard.android.backend.Tunnel;
+import com.wireguard.config.Config;
+
+import java.io.InputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
 public class MainActivity extends Activity {
     private static final int BG = 0xFF171512;
     private static final int SURFACE = 0xFF24211D;
@@ -36,12 +45,37 @@ public class MainActivity extends Activity {
     private LinearLayout root, browserBar;
     private EditText browserAddress;
 
+    private static final int REQUEST_IMPORT_CONFIG = 2101;
+    private static final int REQUEST_VPN_PERMISSION = 2102;
+    private GoBackend vpnBackend;
+    private Config vpnConfig;
+    private TextView vpnStatus;
+    private Button vpnToggle;
+    private boolean vpnActive = false;
+    private final ExecutorService vpnExecutor = Executors.newSingleThreadExecutor();
+    private final Tunnel vpnTunnel = new Tunnel() {
+        @Override
+        public String getName() {
+            return "BATBROWSER";
+        }
+
+        @Override
+        public void onStateChange(Tunnel.State newState) {
+            runOnUiThread(() -> {
+                vpnActive = newState == Tunnel.State.UP;
+                updateVpnUi();
+            });
+        }
+    };
+
     @Override
     public void onCreate(Bundle state) {
         super.onCreate(state);
         getWindow().setStatusBarColor(BG);
         getWindow().setNavigationBarColor(BG);
         getWindow().getDecorView().setSystemUiVisibility(0);
+
+        vpnBackend = new GoBackend(getApplicationContext());
 
         GeckoRuntime runtime = GeckoRuntime.create(this);
         session = new GeckoSession();
@@ -222,6 +256,8 @@ public class MainActivity extends Activity {
         hintParams.topMargin = dp(13);
         page.addView(hint, hintParams);
 
+        addVpnCard(page);
+
         View separator = new View(this);
         separator.setBackgroundColor(0xFF39342D);
         LinearLayout.LayoutParams separatorParams = new LinearLayout.LayoutParams(-1, dp(1));
@@ -235,6 +271,161 @@ public class MainActivity extends Activity {
         page.addView(footer, footerParams);
 
         root.addView(scroll, 0, new LinearLayout.LayoutParams(-1, -1));
+    }
+
+
+    private void addVpnCard(LinearLayout page) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setBackground(round(SURFACE, 20));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(24);
+        page.addView(card, params);
+
+        LinearLayout heading = new LinearLayout(this);
+        heading.setGravity(Gravity.CENTER_VERTICAL);
+        TextView title = label("VPN  ·  WIREGUARD", 14, FG, true);
+        heading.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView protocol = label("OPEN SOURCE", 9, ACCENT, true);
+        heading.addView(protocol);
+        card.addView(heading);
+
+        vpnStatus = label("Aucune configuration importée", 12, MUTED, false);
+        LinearLayout.LayoutParams statusParams = new LinearLayout.LayoutParams(-1, -2);
+        statusParams.topMargin = dp(10);
+        card.addView(vpnStatus, statusParams);
+
+        TextView explanation = label(
+            "Le VPN protège le trafic de l’appareil selon les routes définies par le serveur. BATBROWSER ne fournit pas de serveur VPN.",
+            11, MUTED, false
+        );
+        explanation.setLineSpacing(dp(2), 1.0f);
+        LinearLayout.LayoutParams explanationParams = new LinearLayout.LayoutParams(-1, -2);
+        explanationParams.topMargin = dp(8);
+        card.addView(explanation, explanationParams);
+
+        Button importButton = smallButton("Importer une configuration .conf");
+        importButton.setTextSize(12);
+        importButton.setBackground(round(FIELD, 13));
+        LinearLayout.LayoutParams importParams = new LinearLayout.LayoutParams(-1, dp(44));
+        importParams.topMargin = dp(14);
+        card.addView(importButton, importParams);
+        importButton.setOnClickListener(v -> chooseVpnConfig());
+
+        vpnToggle = smallButton("Importer avant de connecter");
+        vpnToggle.setTextSize(12);
+        vpnToggle.setEnabled(false);
+        vpnToggle.setBackground(round(ACCENT, 13));
+        vpnToggle.setTextColor(0xFF21160F);
+        LinearLayout.LayoutParams toggleParams = new LinearLayout.LayoutParams(-1, dp(44));
+        toggleParams.topMargin = dp(8);
+        card.addView(vpnToggle, toggleParams);
+        vpnToggle.setOnClickListener(v -> {
+            if (vpnActive) disconnectVpn();
+            else requestVpnPermissionAndConnect();
+        });
+    }
+
+    private void chooseVpnConfig() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_TITLE, "Choisir une configuration WireGuard");
+        startActivityForResult(intent, REQUEST_IMPORT_CONFIG);
+    }
+
+    private void requestVpnPermissionAndConnect() {
+        if (vpnConfig == null) {
+            Toast.makeText(this, "Importe d’abord une configuration WireGuard.", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Intent permissionIntent = GoBackend.VpnService.prepare(this);
+        if (permissionIntent != null) {
+            startActivityForResult(permissionIntent, REQUEST_VPN_PERMISSION);
+        } else {
+            connectVpn();
+        }
+    }
+
+    private void connectVpn() {
+        vpnStatus.setText("Connexion WireGuard en cours…");
+        vpnToggle.setEnabled(false);
+        vpnExecutor.execute(() -> {
+            try {
+                vpnBackend.setState(vpnTunnel, Tunnel.State.UP, vpnConfig);
+                runOnUiThread(() -> {
+                    vpnActive = true;
+                    updateVpnUi();
+                    Toast.makeText(this, "VPN WireGuard connecté.", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    vpnActive = false;
+                    vpnStatus.setText("Connexion impossible : vérifie la configuration et le serveur.");
+                    updateVpnUi();
+                    Toast.makeText(this, "Échec de la connexion WireGuard.", Toast.LENGTH_LONG).show();
+                });
+            }
+        });
+    }
+
+    private void disconnectVpn() {
+        vpnStatus.setText("Déconnexion…");
+        vpnToggle.setEnabled(false);
+        vpnExecutor.execute(() -> {
+            try {
+                vpnBackend.setState(vpnTunnel, Tunnel.State.DOWN, null);
+                runOnUiThread(() -> {
+                    vpnActive = false;
+                    updateVpnUi();
+                    Toast.makeText(this, "VPN déconnecté.", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception e) {
+                runOnUiThread(() -> {
+                    vpnStatus.setText("Impossible de confirmer la déconnexion.");
+                    updateVpnUi();
+                });
+            }
+        });
+    }
+
+    private void updateVpnUi() {
+        if (vpnToggle == null || vpnStatus == null) return;
+        if (vpnActive) {
+            vpnStatus.setText("Connecté · WireGuard actif");
+            vpnToggle.setText("Déconnecter le VPN");
+        } else {
+            vpnStatus.setText(vpnConfig == null
+                ? "Aucune configuration importée"
+                : "Configuration importée · Prête à se connecter");
+            vpnToggle.setText(vpnConfig == null
+                ? "Importer avant de connecter"
+                : "Connecter le VPN");
+        }
+        vpnToggle.setEnabled(vpnConfig != null);
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQUEST_IMPORT_CONFIG && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri == null) return;
+            try (InputStream input = getContentResolver().openInputStream(uri)) {
+                if (input == null) throw new IllegalStateException("Fichier inaccessible");
+                vpnConfig = Config.parse(input);
+                updateVpnUi();
+                Toast.makeText(this, "Configuration importée en mémoire.", Toast.LENGTH_SHORT).show();
+            } catch (Exception e) {
+                vpnConfig = null;
+                updateVpnUi();
+                Toast.makeText(this, "Fichier WireGuard invalide ou illisible.", Toast.LENGTH_LONG).show();
+            }
+        } else if (requestCode == REQUEST_VPN_PERMISSION) {
+            if (resultCode == RESULT_OK) connectVpn();
+            else Toast.makeText(this, "Autorisation VPN refusée.", Toast.LENGTH_SHORT).show();
+        }
     }
 
     private void navigate(String raw) {
@@ -313,6 +504,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         if (session != null) session.close();
+        vpnExecutor.shutdown();
         super.onDestroy();
     }
 }
