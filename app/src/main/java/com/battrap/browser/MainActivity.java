@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
 
     private static final int REQUEST_IMPORT_CONFIG = 2101;
     private static final int REQUEST_VPN_PERMISSION = 2102;
+    private static final int REQUEST_IMPORT_OVPN = 2103;
     private GoBackend vpnBackend;
     private Config vpnConfig;
     private TextView vpnStatus;
@@ -305,13 +306,21 @@ public class MainActivity extends Activity {
         explanationParams.topMargin = dp(8);
         card.addView(explanation, explanationParams);
 
-        Button importButton = smallButton("Importer une configuration .conf");
+        Button importButton = smallButton("Importer WireGuard (.conf)");
         importButton.setTextSize(12);
         importButton.setBackground(round(FIELD, 13));
         LinearLayout.LayoutParams importParams = new LinearLayout.LayoutParams(-1, dp(44));
         importParams.topMargin = dp(14);
         card.addView(importButton, importParams);
         importButton.setOnClickListener(v -> chooseVpnConfig());
+
+        Button openVpnButton = smallButton("Importer OpenVPN (.ovpn)");
+        openVpnButton.setTextSize(12);
+        openVpnButton.setBackground(round(FIELD, 13));
+        LinearLayout.LayoutParams openVpnParams = new LinearLayout.LayoutParams(-1, dp(44));
+        openVpnParams.topMargin = dp(8);
+        card.addView(openVpnButton, openVpnParams);
+        openVpnButton.setOnClickListener(v -> chooseOpenVpnConfig());
 
         vpnToggle = smallButton("Importer avant de connecter");
         vpnToggle.setTextSize(12);
@@ -333,6 +342,30 @@ public class MainActivity extends Activity {
         intent.setType("*/*");
         intent.putExtra(Intent.EXTRA_TITLE, "Choisir une configuration WireGuard");
         startActivityForResult(intent, REQUEST_IMPORT_CONFIG);
+    }
+
+    private void chooseOpenVpnConfig() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_TITLE, "Choisir un profil OpenVPN .ovpn");
+        startActivityForResult(intent, REQUEST_IMPORT_OVPN);
+    }
+
+    private void handOffOpenVpnProfile(Uri uri) {
+        Intent open = new Intent(Intent.ACTION_VIEW);
+        open.setDataAndType(uri, "*/*");
+        open.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        try {
+            startActivity(Intent.createChooser(open, "Ouvrir avec une application OpenVPN"));
+            Toast.makeText(this,
+                "Choisis une application OpenVPN pour importer le profil.",
+                Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            Toast.makeText(this,
+                "Aucune application compatible trouvée. Installe un client OpenVPN pour importer ce profil.",
+                Toast.LENGTH_LONG).show();
+        }
     }
 
     private void requestVpnPermissionAndConnect() {
@@ -422,6 +455,9 @@ public class MainActivity extends Activity {
                 updateVpnUi();
                 Toast.makeText(this, "Fichier WireGuard invalide ou illisible.", Toast.LENGTH_LONG).show();
             }
+        } else if (requestCode == REQUEST_IMPORT_OVPN && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri != null) handOffOpenVpnProfile(uri);
         } else if (requestCode == REQUEST_VPN_PERMISSION) {
             if (resultCode == RESULT_OK) connectVpn();
             else Toast.makeText(this, "Autorisation VPN refusée.", Toast.LENGTH_SHORT).show();
