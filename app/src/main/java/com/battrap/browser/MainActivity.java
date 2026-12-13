@@ -659,7 +659,11 @@ public class MainActivity extends Activity {
 
             @Override
             public GeckoResult<GeckoSession> onNewSession(GeckoSession currentSession, String uri) {
-                BrowserTab newTab = createTab(uri, true);
+                BrowserTab newTab = createTab(uri, false);
+                browser.post(() -> {
+                    activateTab(newTab);
+                    showBrowser();
+                });
                 return GeckoResult.fromValue(newTab.session);
             }
         });
