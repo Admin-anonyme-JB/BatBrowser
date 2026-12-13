@@ -21,10 +21,11 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Inspect Android SDK packages
+      - name: Install Android 17 SDK
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
-          "$SDKMANAGER" --list --channel=3
+          yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" --channel=3 "platforms;android-37.2" "build-tools;37.0.0"
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
