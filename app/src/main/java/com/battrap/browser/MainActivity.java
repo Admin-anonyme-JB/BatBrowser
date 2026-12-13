@@ -741,6 +741,7 @@ public class MainActivity extends Activity {
         if (old != null) root.removeView(old);
         browserBar.setVisibility(View.VISIBLE);
         browserHost.setVisibility(View.VISIBLE);
+        browser.setVisibility(View.VISIBLE);
         if (activeTab != null) {
             browser.setSession(activeTab.session);
             browserAddress.setText(activeTab.url);
