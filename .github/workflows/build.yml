@@ -25,6 +25,10 @@ jobs:
         run: |
           SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | head -n 1)"
           yes | "$SDKMANAGER" --licenses
+          "$SDKMANAGER" --install "cmdline-tools;latest"
+          SDKMANAGER="$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          echo "SDK packages matching Android 17:"
+          "$SDKMANAGER" --list --channel=3 | grep -E "platforms;android-37|build-tools;37" || true
           "$SDKMANAGER" --channel=3 "platforms;android-37" "build-tools;37.0.0"
 
       - name: Set up Gradle
