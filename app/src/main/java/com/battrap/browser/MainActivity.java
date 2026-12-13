@@ -1,10 +1,14 @@
 package com.battrap.browser;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.os.Bundle;
 import android.content.res.Configuration;
 import android.graphics.Color;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -14,6 +18,7 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.widget.Button;
 import android.widget.EditText;
+import android.widget.FrameLayout;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -33,6 +38,8 @@ import com.wireguard.android.backend.Tunnel;
 import com.wireguard.config.Config;
 
 import java.io.InputStream;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -47,8 +54,22 @@ public class MainActivity extends Activity {
     private GeckoRuntime runtime;
     private GeckoSession session;
     private GeckoView browser;
+    private FrameLayout browserHost;
     private LinearLayout root, browserBar;
     private EditText browserAddress;
+    private Button backButton, tabsButton;
+    private final ArrayList<BrowserTab> tabs = new ArrayList<>();
+    private BrowserTab activeTab;
+    private static final int REQUEST_WALLPAPER = 2104;
+    private static final String PREFS = "batbrowser_preferences";
+    private static final String PREF_WALLPAPER = "home_wallpaper";
+
+    private static class BrowserTab {
+        final GeckoSession session;
+        String url = "";
+        boolean canGoBack = false;
+        BrowserTab(GeckoSession session) { this.session = session; }
+    }
 
     private static final int REQUEST_IMPORT_CONFIG = 2101;
     private static final int REQUEST_VPN_PERMISSION = 2102;
@@ -97,30 +118,6 @@ public class MainActivity extends Activity {
             .globalPrivacyControlEnabled(true)
             .build();
         runtime = GeckoRuntime.create(this, runtimeSettings);
-        session = new GeckoSession();
-        session.getSettings().setUseTrackingProtection(true);
-        session.open(runtime);
-        session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
-            @Override
-            public GeckoResult<org.mozilla.geckoview.AllowOrDeny> onLoadRequest(
-                    GeckoSession currentSession,
-                    GeckoSession.NavigationDelegate.LoadRequest request) {
-                String scheme = Uri.parse(request.uri).getScheme();
-                if (scheme != null && !"http".equalsIgnoreCase(scheme)
-                    && !"https".equalsIgnoreCase(scheme)
-                    && !"about".equalsIgnoreCase(scheme)
-                    && !"blob".equalsIgnoreCase(scheme)
-                    && !"data".equalsIgnoreCase(scheme)) {
-                    return GeckoResult.deny();
-                }
-                if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
-                    // Open links that request a new tab in the current browser view.
-                    currentSession.loadUri(request.uri);
-                    return GeckoResult.deny();
-                }
-                return GeckoResult.allow();
-            }
-        });
 
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -128,14 +125,16 @@ public class MainActivity extends Activity {
 
         browserBar = makeBrowserBar();
         browser = new GeckoView(this);
-        browser.setSession(session);
+        browserHost = new FrameLayout(this);
+        browserHost.addView(browser, new FrameLayout.LayoutParams(-1, -1));
 
         root.addView(browserBar, new LinearLayout.LayoutParams(-1, dp(62)));
-        root.addView(browser, new LinearLayout.LayoutParams(-1, 0, 1));
+        root.addView(browserHost, new LinearLayout.LayoutParams(-1, 0, 1));
         browserBar.setVisibility(View.GONE);
-        browser.setVisibility(View.GONE);
+        browserHost.setVisibility(View.GONE);
 
         setContentView(root);
+        createTab("", true);
         showHome();
     }
 
@@ -144,6 +143,9 @@ public class MainActivity extends Activity {
         bar.setGravity(Gravity.CENTER_VERTICAL);
         bar.setPadding(dp(10), dp(8), dp(10), dp(8));
         bar.setBackgroundColor(BG);
+
+        backButton = smallButton("‹");
+        backButton.setOnClickListener(v -> handleBrowserBack());
 
         Button home = smallButton("⌂");
         home.setOnClickListener(v -> showHome());
@@ -161,6 +163,10 @@ public class MainActivity extends Activity {
 
         Button go = smallButton("↗");
         go.setOnClickListener(v -> navigate(browserAddress.getText().toString()));
+
+        tabsButton = smallButton("□ 1");
+        tabsButton.setTextSize(12);
+        tabsButton.setOnClickListener(v -> showTabsDialog());
         browserAddress.setOnEditorActionListener((v, action, event) -> {
             if (action == EditorInfo.IME_ACTION_GO) {
                 navigate(browserAddress.getText().toString());
@@ -171,9 +177,15 @@ public class MainActivity extends Activity {
 
         LinearLayout.LayoutParams fieldParams = new LinearLayout.LayoutParams(0, dp(44), 1);
         fieldParams.setMargins(dp(9), 0, dp(9), 0);
-        bar.addView(home, new LinearLayout.LayoutParams(dp(42), dp(44)));
+        bar.addView(backButton, new LinearLayout.LayoutParams(dp(38), dp(44)));
+        LinearLayout.LayoutParams homeParams = new LinearLayout.LayoutParams(dp(38), dp(44));
+        homeParams.setMargins(dp(4), 0, 0, 0);
+        bar.addView(home, homeParams);
         bar.addView(browserAddress, fieldParams);
-        bar.addView(go, new LinearLayout.LayoutParams(dp(44), dp(44)));
+        bar.addView(go, new LinearLayout.LayoutParams(dp(40), dp(44)));
+        LinearLayout.LayoutParams tabsParams = new LinearLayout.LayoutParams(dp(54), dp(44));
+        tabsParams.setMargins(dp(4), 0, 0, 0);
+        bar.addView(tabsButton, tabsParams);
         return bar;
     }
 
@@ -192,8 +204,9 @@ public class MainActivity extends Activity {
         LinearLayout page = new LinearLayout(this);
         page.setOrientation(LinearLayout.VERTICAL);
         page.setPadding(dp(23), dp(25), dp(23), dp(26));
-        page.setBackgroundColor(BG);
+        page.setBackgroundColor(Color.TRANSPARENT);
         scroll.addView(page, new ScrollView.LayoutParams(-1, -2));
+        applyHomeWallpaper(scroll);
 
         LinearLayout brand = new LinearLayout(this);
         brand.setGravity(Gravity.CENTER_VERTICAL);
@@ -286,6 +299,7 @@ public class MainActivity extends Activity {
 
         addVpnCard(page);
         addPrivacyCard(page);
+        addWallpaperCard(page);
 
         View separator = new View(this);
         separator.setBackgroundColor(0xFF39342D);
@@ -512,7 +526,21 @@ public class MainActivity extends Activity {
     @Override
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQUEST_IMPORT_CONFIG && resultCode == RESULT_OK && data != null) {
+        if (requestCode == REQUEST_WALLPAPER && resultCode == RESULT_OK && data != null) {
+            Uri uri = data.getData();
+            if (uri != null) {
+                try {
+                    getContentResolver().takePersistableUriPermission(uri,
+                        data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                        .putString(PREF_WALLPAPER, uri.toString()).apply();
+                    Toast.makeText(this, "Fond d’écran enregistré.", Toast.LENGTH_SHORT).show();
+                    showHome();
+                } catch (Exception e) {
+                    Toast.makeText(this, "Impossible d’enregistrer cette image.", Toast.LENGTH_LONG).show();
+                }
+            }
+        } else if (requestCode == REQUEST_IMPORT_CONFIG && resultCode == RESULT_OK && data != null) {
             Uri uri = data.getData();
             if (uri == null) return;
             try (InputStream input = getContentResolver().openInputStream(uri)) {
@@ -532,6 +560,192 @@ public class MainActivity extends Activity {
             if (resultCode == RESULT_OK) connectVpn();
             else Toast.makeText(this, "Autorisation VPN refusée.", Toast.LENGTH_SHORT).show();
         }
+    }
+
+    private void addWallpaperCard(LinearLayout page) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setBackground(round(SURFACE, 20));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(14);
+        page.addView(card, params);
+        card.addView(label("PERSONNALISER L’ACCUEIL", 14, FG, true));
+        TextView description = label("Choisis une image de ton appareil comme fond d’écran de BATBROWSER.", 11, MUTED, false);
+        LinearLayout.LayoutParams descParams = new LinearLayout.LayoutParams(-1, -2);
+        descParams.topMargin = dp(8);
+        card.addView(description, descParams);
+        Button choose = smallButton("Choisir un fond d’écran");
+        choose.setTextSize(12);
+        choose.setBackground(round(FIELD, 13));
+        LinearLayout.LayoutParams chooseParams = new LinearLayout.LayoutParams(-1, dp(44));
+        chooseParams.topMargin = dp(12);
+        card.addView(choose, chooseParams);
+        choose.setOnClickListener(v -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("image/*");
+            startActivityForResult(intent, REQUEST_WALLPAPER);
+        });
+        Button reset = smallButton("Réinitialiser le fond");
+        reset.setTextSize(12);
+        reset.setBackground(round(FIELD, 13));
+        LinearLayout.LayoutParams resetParams = new LinearLayout.LayoutParams(-1, dp(40));
+        resetParams.topMargin = dp(7);
+        card.addView(reset, resetParams);
+        reset.setOnClickListener(v -> {
+            getSharedPreferences(PREFS, MODE_PRIVATE).edit().remove(PREF_WALLPAPER).apply();
+            Toast.makeText(this, "Fond d’écran réinitialisé.", Toast.LENGTH_SHORT).show();
+            showHome();
+        });
+    }
+
+    private void applyHomeWallpaper(ScrollView scroll) {
+        String saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString(PREF_WALLPAPER, null);
+        if (saved == null) {
+            scroll.setBackgroundColor(BG);
+            return;
+        }
+        try (InputStream input = getContentResolver().openInputStream(Uri.parse(saved))) {
+            Bitmap bitmap = BitmapFactory.decodeStream(input);
+            if (bitmap != null) {
+                BitmapDrawable drawable = new BitmapDrawable(getResources(), bitmap);
+                drawable.setGravity(Gravity.FILL);
+                scroll.setBackground(drawable);
+            } else {
+                scroll.setBackgroundColor(BG);
+            }
+        } catch (Exception e) {
+            scroll.setBackgroundColor(BG);
+        }
+    }
+
+    private void createTab(String initialUri, boolean activate) {
+        GeckoSession newSession = new GeckoSession();
+        newSession.getSettings().setUseTrackingProtection(true);
+        newSession.open(runtime);
+        BrowserTab tab = new BrowserTab(newSession);
+        if (initialUri != null) tab.url = initialUri;
+        newSession.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
+            @Override
+            public GeckoResult<org.mozilla.geckoview.AllowOrDeny> onLoadRequest(
+                    GeckoSession currentSession,
+                    GeckoSession.NavigationDelegate.LoadRequest request) {
+                String scheme = Uri.parse(request.uri).getScheme();
+                if (scheme != null && !"http".equalsIgnoreCase(scheme)
+                    && !"https".equalsIgnoreCase(scheme)
+                    && !"about".equalsIgnoreCase(scheme)
+                    && !"blob".equalsIgnoreCase(scheme)
+                    && !"data".equalsIgnoreCase(scheme)) {
+                    return GeckoResult.deny();
+                }
+                return GeckoResult.allow();
+            }
+
+            @Override
+            public void onCanGoBack(GeckoSession currentSession, boolean canGoBack) {
+                tab.canGoBack = canGoBack;
+                if (activeTab == tab) updateBackButton();
+            }
+
+            @Override
+            public void onLocationChange(GeckoSession currentSession, String url,
+                    List<GeckoSession.PermissionDelegate.ContentPermission> permissions,
+                    Boolean hasUserGesture) {
+                tab.url = url == null ? "" : url;
+                if (activeTab == tab && browserAddress != null) browserAddress.setText(tab.url);
+                updateTabsButton();
+            }
+
+            @Override
+            public GeckoResult<GeckoSession> onNewSession(GeckoSession currentSession, String uri) {
+                BrowserTab newTab = createTab(uri, true);
+                return GeckoResult.fromValue(newTab.session);
+            }
+        });
+        tabs.add(tab);
+        updateTabsButton();
+        if (activate) activateTab(tab);
+    }
+
+    private void activateTab(BrowserTab tab) {
+        if (activeTab != null && activeTab != tab) activeTab.session.setActive(false);
+        activeTab = tab;
+        session = tab.session;
+        if (browser != null) {
+            browser.setSession(tab.session);
+            tab.session.setActive(true);
+        }
+        if (browserAddress != null) browserAddress.setText(tab.url);
+        updateBackButton();
+        updateTabsButton();
+    }
+
+    private void updateBackButton() {
+        if (backButton != null) {
+            backButton.setEnabled(activeTab != null && activeTab.canGoBack);
+            backButton.setAlpha(activeTab != null && activeTab.canGoBack ? 1f : 0.45f);
+        }
+    }
+
+    private void updateTabsButton() {
+        if (tabsButton != null) tabsButton.setText("□ " + tabs.size());
+    }
+
+    private void showTabsDialog() {
+        if (tabs.isEmpty()) return;
+        String[] labels = new String[tabs.size()];
+        for (int i = 0; i < tabs.size(); i++) {
+            BrowserTab tab = tabs.get(i);
+            String name = tab.url == null || tab.url.isEmpty() ? "Nouvel onglet" : tab.url;
+            labels[i] = (tab == activeTab ? "● " : "") + name;
+        }
+        new AlertDialog.Builder(this)
+            .setTitle("Onglets ouverts")
+            .setItems(labels, (dialog, which) -> {
+                BrowserTab chosen = tabs.get(which);
+                activateTab(chosen);
+                if (chosen.url == null || chosen.url.isEmpty()) showHome();
+                else showBrowser();
+            })
+            .setPositiveButton("Nouvel onglet", (dialog, which) -> {
+                createTab("", true);
+                showHome();
+            })
+            .setNegativeButton("Fermer l’onglet actif", (dialog, which) -> closeActiveTab())
+            .show();
+    }
+
+    private void closeActiveTab() {
+        if (activeTab == null) return;
+        BrowserTab closing = activeTab;
+        tabs.remove(closing);
+        closing.session.close();
+        if (tabs.isEmpty()) createTab("", false);
+        BrowserTab next = tabs.get(Math.max(0, tabs.size() - 1));
+        activateTab(next);
+        if (next.url == null || next.url.isEmpty()) showHome();
+        else showBrowser();
+    }
+
+    private void handleBrowserBack() {
+        if (activeTab != null && activeTab.canGoBack) {
+            activeTab.session.goBack();
+        } else {
+            showHome();
+        }
+    }
+
+    private void showBrowser() {
+        View old = root.findViewWithTag("home");
+        if (old != null) root.removeView(old);
+        browserBar.setVisibility(View.VISIBLE);
+        browserHost.setVisibility(View.VISIBLE);
+        if (activeTab != null) {
+            browser.setSession(activeTab.session);
+            browserAddress.setText(activeTab.url);
+        }
+        updateBackButton();
     }
 
     private void navigate(String raw) {
@@ -559,10 +773,11 @@ public class MainActivity extends Activity {
         View home = root.findViewWithTag("home");
         if (home != null) root.removeView(home);
 
-        browserBar.setVisibility(View.VISIBLE);
-        browser.setVisibility(View.VISIBLE);
+        if (activeTab == null) createTab("", true);
+        activeTab.url = url;
         browserAddress.setText(url);
-        session.loadUri(url);
+        showBrowser();
+        activeTab.session.loadUri(url);
     }
 
     private boolean looksLikeAddress(String value) {
@@ -612,13 +827,22 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        if (browser.getVisibility() == View.VISIBLE) showHome();
-        else super.onBackPressed();
+        if (browserHost.getVisibility() == View.VISIBLE) {
+            if (activeTab != null && activeTab.canGoBack) activeTab.session.goBack();
+            else showHome();
+        } else if (tabs.size() > 1) {
+            closeActiveTab();
+        } else {
+            super.onBackPressed();
+        }
     }
 
     @Override
     protected void onDestroy() {
-        if (session != null) session.close();
+        for (BrowserTab tab : tabs) {
+            if (tab.session != null && tab.session.isOpen()) tab.session.close();
+        }
+        // Do not stop WireGuard here: the VPN is independent from browser tabs and pages.
         vpnExecutor.shutdown();
         super.onDestroy();
     }
