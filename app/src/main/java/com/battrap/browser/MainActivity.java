@@ -3,6 +3,7 @@ package com.battrap.browser;
 import android.app.Activity;
 import android.content.Intent;
 import android.os.Bundle;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
@@ -23,6 +24,9 @@ import org.mozilla.geckoview.GeckoRuntime;
 import org.mozilla.geckoview.GeckoResult;
 import org.mozilla.geckoview.GeckoSession;
 import org.mozilla.geckoview.GeckoView;
+import org.mozilla.geckoview.GeckoRuntimeSettings;
+import org.mozilla.geckoview.ContentBlocking;
+import org.mozilla.geckoview.StorageController;
 
 import com.wireguard.android.backend.GoBackend;
 import com.wireguard.android.backend.Tunnel;
@@ -40,6 +44,7 @@ public class MainActivity extends Activity {
     private static final int MUTED = 0xFFAAA197;
     private static final int ACCENT = 0xFFF08A45;
 
+    private GeckoRuntime runtime;
     private GeckoSession session;
     private GeckoView browser;
     private LinearLayout root, browserBar;
@@ -78,14 +83,36 @@ public class MainActivity extends Activity {
 
         vpnBackend = new GoBackend(getApplicationContext());
 
-        GeckoRuntime runtime = GeckoRuntime.create(this);
+        ContentBlocking.Settings blockingSettings = new ContentBlocking.Settings.Builder()
+            .antiTracking(ContentBlocking.AntiTracking.STRICT)
+            .cookieBehavior(ContentBlocking.CookieBehavior.ACCEPT_NON_TRACKERS)
+            .cookiePurging(true)
+            .strictSocialTrackingProtection(true)
+            .queryParameterStrippingEnabled(true)
+            .queryParameterStrippingPrivateBrowsingEnabled(true)
+            .contentBlockingDatabase(true)
+            .build();
+        GeckoRuntimeSettings runtimeSettings = new GeckoRuntimeSettings.Builder()
+            .contentBlocking(blockingSettings)
+            .globalPrivacyControlEnabled(true)
+            .build();
+        runtime = GeckoRuntime.create(this, runtimeSettings);
         session = new GeckoSession();
+        session.getSettings().setUseTrackingProtection(true);
         session.open(runtime);
         session.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
             @Override
             public GeckoResult<org.mozilla.geckoview.AllowOrDeny> onLoadRequest(
                     GeckoSession currentSession,
                     GeckoSession.NavigationDelegate.LoadRequest request) {
+                String scheme = Uri.parse(request.uri).getScheme();
+                if (scheme != null && !"http".equalsIgnoreCase(scheme)
+                    && !"https".equalsIgnoreCase(scheme)
+                    && !"about".equalsIgnoreCase(scheme)
+                    && !"blob".equalsIgnoreCase(scheme)
+                    && !"data".equalsIgnoreCase(scheme)) {
+                    return GeckoResult.deny();
+                }
                 if (request.target == GeckoSession.NavigationDelegate.TARGET_WINDOW_NEW) {
                     // Open links that request a new tab in the current browser view.
                     currentSession.loadUri(request.uri);
@@ -258,6 +285,7 @@ public class MainActivity extends Activity {
         page.addView(hint, hintParams);
 
         addVpnCard(page);
+        addPrivacyCard(page);
 
         View separator = new View(this);
         separator.setBackgroundColor(0xFF39342D);
@@ -274,6 +302,48 @@ public class MainActivity extends Activity {
         root.addView(scroll, 0, new LinearLayout.LayoutParams(-1, -1));
     }
 
+
+    private void addPrivacyCard(LinearLayout page) {
+        LinearLayout card = new LinearLayout(this);
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(16), dp(16), dp(16), dp(16));
+        card.setBackground(round(SURFACE, 20));
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(-1, -2);
+        params.topMargin = dp(14);
+        page.addView(card, params);
+
+        card.addView(label("PROTECTION DE LA VIE PRIVÉE", 14, FG, true));
+        TextView details = label(
+            "Protection renforcée contre les traqueurs, empreintes numériques et mineurs de cryptomonnaie. "
+            + "BATBROWSER envoie aussi le signal Global Privacy Control et retire certains paramètres de suivi des URL. "
+            + "Cela bloque les traqueurs publicitaires connus, pas toutes les publicités.",
+            11, MUTED, false
+        );
+        details.setLineSpacing(dp(3), 1.0f);
+        LinearLayout.LayoutParams detailsParams = new LinearLayout.LayoutParams(-1, -2);
+        detailsParams.topMargin = dp(9);
+        card.addView(details, detailsParams);
+
+        Button clearButton = smallButton("Effacer les données de navigation");
+        clearButton.setTextSize(12);
+        clearButton.setBackground(round(FIELD, 13));
+        LinearLayout.LayoutParams clearParams = new LinearLayout.LayoutParams(-1, dp(44));
+        clearParams.topMargin = dp(13);
+        card.addView(clearButton, clearParams);
+        clearButton.setOnClickListener(v -> clearBrowsingData());
+    }
+
+    private void clearBrowsingData() {
+        Toast.makeText(this, "Effacement en cours…", Toast.LENGTH_SHORT).show();
+        runtime.getStorageController().clearData(StorageController.ClearFlags.ALL).accept(
+            value -> runOnUiThread(() ->
+                Toast.makeText(this, "Données de navigation effacées.", Toast.LENGTH_LONG).show()
+            ),
+            error -> runOnUiThread(() ->
+                Toast.makeText(this, "Impossible d’effacer toutes les données.", Toast.LENGTH_LONG).show()
+            )
+        );
+    }
 
     private void addVpnCard(LinearLayout page) {
         LinearLayout card = new LinearLayout(this);
@@ -529,6 +599,15 @@ public class MainActivity extends Activity {
 
     private int dp(int value) {
         return (int) (value * getResources().getDisplayMetrics().density + 0.5f);
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        if (runtime != null) {
+            runtime.configurationChanged(newConfig);
+            runtime.orientationChanged(newConfig.orientation);
+        }
     }
 
     @Override
