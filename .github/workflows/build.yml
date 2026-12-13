@@ -1,6 +1,7 @@
 name: Build BATBROWSER APK
 # Build feature branches to validate APK changes before merging.
 # Keep this workflow enabled for the browser feature branch.
+# Rebuild after the new-window return-type correction.
 
 on:
   push:
