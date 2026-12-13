@@ -1,4 +1,5 @@
 name: Build BATBROWSER APK
+# Build feature branches to validate APK changes before merging.
 
 on:
   push:
