@@ -4,7 +4,7 @@ plugins {
 
 android {
     namespace 'com.battrap.browser'
-    compileSdk 37
+    compileSdk 37.2
 
     defaultConfig {
         applicationId 'com.battrap.browser'
