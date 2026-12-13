@@ -57,7 +57,9 @@ public class MainActivity extends Activity {
     private FrameLayout browserHost;
     private LinearLayout root, browserBar;
     private EditText browserAddress;
-    private Button backButton, tabsButton;
+    private Button backButton, tabsButton, clearAddressButton;
+    private LinearLayout homeTabsBar;
+    private Button homeTabsButton, homeNewTabButton;
     private final ArrayList<BrowserTab> tabs = new ArrayList<>();
     private BrowserTab activeTab;
     private static final int REQUEST_WALLPAPER = 2104;
@@ -156,15 +158,27 @@ public class MainActivity extends Activity {
         browserAddress.setTextColor(FG);
         browserAddress.setHintTextColor(MUTED);
         browserAddress.setHint("Rechercher ou saisir une adresse");
-        browserAddress.setInputType(InputType.TYPE_CLASS_TEXT);
+        browserAddress.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         browserAddress.setImeOptions(EditorInfo.IME_ACTION_GO);
+        browserAddress.setImeActionLabel("Ouvrir", EditorInfo.IME_ACTION_GO);
+        browserAddress.setSelectAllOnFocus(true);
         browserAddress.setPadding(dp(14), 0, dp(14), 0);
         browserAddress.setBackground(round(FIELD, 18));
 
+        clearAddressButton = smallButton("×");
+        clearAddressButton.setTextSize(18);
+        clearAddressButton.setContentDescription("Effacer l’adresse");
+        clearAddressButton.setOnClickListener(v -> {
+            browserAddress.setText("");
+            browserAddress.requestFocus();
+        });
+
         Button go = smallButton("↗");
+        go.setContentDescription("Ouvrir l’adresse ou lancer la recherche");
         go.setOnClickListener(v -> navigate(browserAddress.getText().toString()));
 
         tabsButton = smallButton("□ 1");
+        tabsButton.setContentDescription("Afficher les onglets ouverts");
         tabsButton.setTextSize(12);
         tabsButton.setOnClickListener(v -> showTabsDialog());
         browserAddress.setOnEditorActionListener((v, action, event) -> {
@@ -182,6 +196,7 @@ public class MainActivity extends Activity {
         homeParams.setMargins(dp(4), 0, 0, 0);
         bar.addView(home, homeParams);
         bar.addView(browserAddress, fieldParams);
+        bar.addView(clearAddressButton, new LinearLayout.LayoutParams(dp(32), dp(44)));
         bar.addView(go, new LinearLayout.LayoutParams(dp(40), dp(44)));
         LinearLayout.LayoutParams tabsParams = new LinearLayout.LayoutParams(dp(54), dp(44));
         tabsParams.setMargins(dp(4), 0, 0, 0);
@@ -195,6 +210,8 @@ public class MainActivity extends Activity {
 
         View old = root.findViewWithTag("home");
         if (old != null) root.removeView(old);
+        View oldTabsBar = root.findViewWithTag("home_tabs_bar");
+        if (oldTabsBar != null) root.removeView(oldTabsBar);
 
         ScrollView scroll = new ScrollView(this);
         scroll.setTag("home");
@@ -313,9 +330,37 @@ public class MainActivity extends Activity {
         footerParams.topMargin = dp(20);
         page.addView(footer, footerParams);
 
-        root.addView(scroll, 0, new LinearLayout.LayoutParams(-1, -1));
+        root.addView(scroll, 0, new LinearLayout.LayoutParams(-1, 0, 1));
+        homeTabsBar = buildHomeTabsBar();
+        root.addView(homeTabsBar, 1, new LinearLayout.LayoutParams(-1, dp(62)));
     }
 
+    private LinearLayout buildHomeTabsBar() {
+        LinearLayout dock = new LinearLayout(this);
+        dock.setTag("home_tabs_bar");
+        dock.setGravity(Gravity.CENTER_VERTICAL);
+        dock.setPadding(dp(16), dp(8), dp(16), dp(8));
+        dock.setBackgroundColor(BG);
+
+        homeTabsButton = smallButton("Onglets · " + tabs.size());
+        homeTabsButton.setTextSize(13);
+        homeTabsButton.setContentDescription("Gérer les onglets ouverts");
+        homeTabsButton.setOnClickListener(v -> showTabsDialog());
+        LinearLayout.LayoutParams tabsParams = new LinearLayout.LayoutParams(0, -1, 1);
+        tabsParams.setMargins(0, 0, dp(8), 0);
+        dock.addView(homeTabsButton, tabsParams);
+
+        homeNewTabButton = smallButton("+ Nouvel onglet");
+        homeNewTabButton.setTextSize(13);
+        homeNewTabButton.setBackground(round(ACCENT, 14));
+        homeNewTabButton.setTextColor(0xFF21160F);
+        homeNewTabButton.setOnClickListener(v -> {
+            createTab("", true);
+            showHome();
+        });
+        dock.addView(homeNewTabButton, new LinearLayout.LayoutParams(dp(145), -1));
+        return dock;
+    }
 
     private void addPrivacyCard(LinearLayout page) {
         LinearLayout card = new LinearLayout(this);
@@ -621,9 +666,13 @@ public class MainActivity extends Activity {
     }
 
     private BrowserTab createTab(String initialUri, boolean activate) {
+        return createTab(initialUri, activate, true);
+    }
+
+    private BrowserTab createTab(String initialUri, boolean activate, boolean openImmediately) {
         GeckoSession newSession = new GeckoSession();
         newSession.getSettings().setUseTrackingProtection(true);
-        newSession.open(runtime);
+        if (openImmediately) newSession.open(runtime);
         BrowserTab tab = new BrowserTab(newSession);
         if (initialUri != null) tab.url = initialUri;
         newSession.setNavigationDelegate(new GeckoSession.NavigationDelegate() {
@@ -659,7 +708,9 @@ public class MainActivity extends Activity {
 
             @Override
             public GeckoResult<GeckoSession> onNewSession(GeckoSession currentSession, String uri) {
-                BrowserTab newTab = createTab(uri, false);
+                // GeckoView requires a brand-new, unopened session from onNewSession.
+                // Opening it here causes an AssertionError and closes the application.
+                BrowserTab newTab = createTab(uri, false, false);
                 browser.post(() -> {
                     activateTab(newTab);
                     showBrowser();
@@ -695,6 +746,7 @@ public class MainActivity extends Activity {
 
     private void updateTabsButton() {
         if (tabsButton != null) tabsButton.setText("□ " + tabs.size());
+        if (homeTabsButton != null) homeTabsButton.setText("Onglets · " + tabs.size());
     }
 
     private void showTabsDialog() {
@@ -744,6 +796,11 @@ public class MainActivity extends Activity {
     private void showBrowser() {
         View old = root.findViewWithTag("home");
         if (old != null) root.removeView(old);
+        View oldTabsBar = root.findViewWithTag("home_tabs_bar");
+        if (oldTabsBar != null) root.removeView(oldTabsBar);
+        homeTabsBar = null;
+        homeTabsButton = null;
+        homeNewTabButton = null;
         browserBar.setVisibility(View.VISIBLE);
         browserHost.setVisibility(View.VISIBLE);
         browser.setVisibility(View.VISIBLE);
@@ -795,10 +852,15 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(text);
         b.setAllCaps(false);
-        b.setTextSize(19);
+        b.setTextSize(16);
         b.setTypeface(Typeface.DEFAULT, Typeface.BOLD);
         b.setTextColor(FG);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(10), dp(4), dp(10), dp(4));
+        b.setMinimumHeight(dp(42));
+        b.setMinWidth(dp(38));
         b.setBackground(round(FIELD, 14));
+        b.setStateListAnimator(null);
         return b;
     }
 
