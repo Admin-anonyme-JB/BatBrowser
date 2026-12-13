@@ -724,10 +724,10 @@ public class MainActivity extends Activity {
         if (activeTab == null) return;
         BrowserTab closing = activeTab;
         tabs.remove(closing);
-        closing.session.close();
         if (tabs.isEmpty()) createTab("", false);
         BrowserTab next = tabs.get(Math.max(0, tabs.size() - 1));
         activateTab(next);
+        if (closing.session.isOpen()) closing.session.close();
         if (next.url == null || next.url.isEmpty()) showHome();
         else showBrowser();
     }
@@ -844,6 +844,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (browser != null) browser.releaseSession();
         for (BrowserTab tab : tabs) {
             if (tab.session != null && tab.session.isOpen()) tab.session.close();
         }
